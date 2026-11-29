@@ -37,3 +37,15 @@ export interface OfflineCacheOptions {
   storageKey?: string;
   maxStaleMs?: number; // e.g. 7 days before deemed expired
 }
+
+export interface NetworkEventTarget {
+  addEventListener(type: 'online' | 'offline', listener: () => void): void;
+  removeEventListener(type: 'online' | 'offline', listener: () => void): void;
+}
+
+export interface OfflineSyncState {
+  connectionState: ConnectionState;
+  snapshot: DashboardSnapshot | null;
+  lastSyncedAt: number;
+  canWrite: boolean;
+}

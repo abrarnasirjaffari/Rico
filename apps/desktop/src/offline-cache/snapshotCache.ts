@@ -1,11 +1,34 @@
 import { DashboardSnapshot, ConnectionState, OfflineCacheOptions } from './types';
+import { formatLastSynced } from './timeAgo';
 
 export const DEFAULT_SNAPSHOT_STORAGE_KEY = 'rico_desktop_dashboard_snapshot';
 
-// In-memory fallback if localStorage is unavailable (e.g., in Node/SSR/Private browsing)
+const FORBIDDEN_CREDENTIAL_KEYS = new Set([
+  'token',
+  'sessiontoken',
+  'authtoken',
+  'accesstoken',
+  'refreshtoken',
+  'cookie',
+  'cookieheader',
+  'authorization',
+  'apikey',
+  'password',
+  'secret',
+  'cardnumber',
+  'cvv',
+  'credentials',
+]);
+
+export interface MinimalStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
 const memoryStore = new Map<string, string>();
 
-function getStorage(customStorage?: Storage): Storage | { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void; removeItem: (k: string) => void } {
+function getStorage(customStorage?: MinimalStorage): MinimalStorage {
   if (customStorage) return customStorage;
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
@@ -16,9 +39,30 @@ function getStorage(customStorage?: Storage): Storage | { getItem: (k: string) =
   }
   return {
     getItem: (key: string) => memoryStore.get(key) ?? null,
-    setItem: (key: string, val: string) => { memoryStore.set(key, val); },
-    removeItem: (key: string) => { memoryStore.delete(key); }
+    setItem: (key: string, val: string) => {
+      memoryStore.set(key, val);
+    },
+    removeItem: (key: string) => {
+      memoryStore.delete(key);
+    },
   };
+}
+
+function scrubCredentialsDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubCredentialsDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const cleaned: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (FORBIDDEN_CREDENTIAL_KEYS.has(key.toLowerCase())) {
+        continue;
+      }
+      cleaned[key] = scrubCredentialsDeep(val);
+    }
+    return cleaned as T;
+  }
+  return value;
 }
 
 /**
@@ -29,113 +73,157 @@ export function sanitizeSnapshotData(data: unknown): DashboardSnapshot | null {
     return null;
   }
 
-  const raw = data as Record<string, unknown>;
+  const raw = scrubCredentialsDeep(data as Record<string, unknown>);
 
-  // Security guard: Reject or strip credentials
-  const forbiddenKeys = ['token', 'sessionToken', 'authToken', 'apiKey', 'password', 'secret', 'cardNumber', 'cvv', 'credentials'];
-  for (const key of forbiddenKeys) {
-    if (key in raw) {
-      delete raw[key];
-    }
-  }
-
-  if (typeof raw.monthlyBurn !== 'number' || typeof raw.budgetCeiling !== 'number') {
+  if (typeof raw.monthlyBurn !== 'number' || !Number.isFinite(raw.monthlyBurn)) {
     return null;
   }
+  if (typeof raw.budgetCeiling !== 'number' || !Number.isFinite(raw.budgetCeiling)) {
+    return null;
+  }
+
+  const mandates = Array.isArray(raw.mandates) ? raw.mandates : [];
+  const upcomingRenewals = Array.isArray(raw.upcomingRenewals) ? raw.upcomingRenewals : [];
 
   return {
     monthlyBurn: Math.max(0, raw.monthlyBurn),
     budgetCeiling: Math.max(0, raw.budgetCeiling),
-    currency: typeof raw.currency === 'string' ? raw.currency : '$',
-    mandates: Array.isArray(raw.mandates) ? raw.mandates : [],
-    upcomingRenewals: Array.isArray(raw.upcomingRenewals) ? raw.upcomingRenewals : [],
-    lastSyncedAt: typeof raw.lastSyncedAt === 'number' ? raw.lastSyncedAt : Date.now(),
-    activeMandatesCount: typeof raw.activeMandatesCount === 'number' ? raw.activeMandatesCount : (Array.isArray(raw.mandates) ? raw.mandates.length : 0),
-    heldPaymentsCount: typeof raw.heldPaymentsCount === 'number' ? raw.heldPaymentsCount : 0
+    currency: typeof raw.currency === 'string' && raw.currency ? raw.currency : '$',
+    mandates,
+    upcomingRenewals,
+    lastSyncedAt:
+      typeof raw.lastSyncedAt === 'number' && Number.isFinite(raw.lastSyncedAt)
+        ? raw.lastSyncedAt
+        : Date.now(),
+    activeMandatesCount:
+      typeof raw.activeMandatesCount === 'number'
+        ? raw.activeMandatesCount
+        : mandates.filter((m) => m?.status !== 'PAUSED').length,
+    heldPaymentsCount:
+      typeof raw.heldPaymentsCount === 'number' ? raw.heldPaymentsCount : 0,
   };
 }
 
 /**
- * Saves dashboard state locally with timestamp. Never caches tokens.
+ * Typed SnapshotCache store persisting non-sensitive dashboard state locally.
+ * Never writes session tokens, cookies, API keys, or payment credentials to disk.
  */
+export class SnapshotCache {
+  private readonly storageKey: string;
+  private readonly maxStaleMs?: number;
+  private readonly storage?: MinimalStorage;
+
+  constructor(options: OfflineCacheOptions = {}, customStorage?: MinimalStorage) {
+    this.storageKey = options.storageKey || DEFAULT_SNAPSHOT_STORAGE_KEY;
+    this.maxStaleMs = options.maxStaleMs;
+    this.storage = customStorage;
+  }
+
+  save(
+    data: Omit<DashboardSnapshot, 'lastSyncedAt'> & { lastSyncedAt?: number }
+  ): DashboardSnapshot | null {
+    try {
+      const store = getStorage(this.storage);
+      const snapshot: DashboardSnapshot = {
+        ...data,
+        lastSyncedAt:
+          typeof data.lastSyncedAt === 'number' && data.lastSyncedAt > 0
+            ? data.lastSyncedAt
+            : Date.now(),
+      };
+      const sanitized = sanitizeSnapshotData(snapshot);
+      if (!sanitized) return null;
+      store.setItem(this.storageKey, JSON.stringify(sanitized));
+      return sanitized;
+    } catch {
+      return null;
+    }
+  }
+
+  load(now: number = Date.now()): DashboardSnapshot | null {
+    const store = getStorage(this.storage);
+    try {
+      const raw = store.getItem(this.storageKey);
+      if (!raw) return null;
+
+      const parsed: unknown = JSON.parse(raw);
+      const sanitized = sanitizeSnapshotData(parsed);
+
+      if (!sanitized) {
+        store.removeItem(this.storageKey);
+        return null;
+      }
+
+      if (this.maxStaleMs && now - sanitized.lastSyncedAt > this.maxStaleMs) {
+        return null;
+      }
+
+      return sanitized;
+    } catch {
+      try {
+        store.removeItem(this.storageKey);
+      } catch {
+        // Ignore secondary storage errors
+      }
+      return null;
+    }
+  }
+
+  clear(): void {
+    try {
+      getStorage(this.storage).removeItem(this.storageKey);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  getLastSyncedLabel(now: number = Date.now()): string {
+    const cached = this.load(now);
+    return formatLastSynced(cached?.lastSyncedAt ?? 0, now);
+  }
+}
+
 export function saveSnapshot(
   data: Omit<DashboardSnapshot, 'lastSyncedAt'>,
   options: OfflineCacheOptions = {},
-  customStorage?: Storage
+  customStorage?: MinimalStorage
 ): boolean {
-  try {
-    const key = options.storageKey || DEFAULT_SNAPSHOT_STORAGE_KEY;
-    const store = getStorage(customStorage);
-
-    const snapshot: DashboardSnapshot = {
-      ...data,
-      lastSyncedAt: Date.now()
-    };
-
-    const sanitized = sanitizeSnapshotData(snapshot);
-    if (!sanitized) return false;
-
-    store.setItem(key, JSON.stringify(sanitized));
-    return true;
-  } catch {
-    return false;
-  }
+  const cache = new SnapshotCache(options, customStorage);
+  return cache.save(data) !== null;
 }
 
-/**
- * Loads snapshot from local cache. Recovers gracefully from corrupted JSON.
- */
 export function loadSnapshot(
   options: OfflineCacheOptions = {},
-  customStorage?: Storage
+  customStorage?: MinimalStorage
 ): DashboardSnapshot | null {
-  try {
-    const key = options.storageKey || DEFAULT_SNAPSHOT_STORAGE_KEY;
-    const store = getStorage(customStorage);
-    const raw = store.getItem(key);
-
-    if (!raw) return null;
-
-    const parsed = JSON.parse(raw);
-    const sanitized = sanitizeSnapshotData(parsed);
-
-    if (!sanitized) {
-      // Corrupt schema, purge stale entry
-      store.removeItem(key);
-      return null;
-    }
-
-    if (options.maxStaleMs && (Date.now() - sanitized.lastSyncedAt) > options.maxStaleMs) {
-      return null; // Expired
-    }
-
-    return sanitized;
-  } catch {
-    // Corrupt JSON or storage exception - clear and fail safe
-    try {
-      const key = options.storageKey || DEFAULT_SNAPSHOT_STORAGE_KEY;
-      getStorage(customStorage).removeItem(key);
-    } catch {}
-    return null;
-  }
+  const cache = new SnapshotCache(options, customStorage);
+  return cache.load();
 }
 
-/**
- * Clears cached dashboard state immediately (called on sign-out).
- */
 export function clearSnapshot(
   options: OfflineCacheOptions = {},
-  customStorage?: Storage
+  customStorage?: MinimalStorage
 ): void {
-  try {
-    const key = options.storageKey || DEFAULT_SNAPSHOT_STORAGE_KEY;
-    getStorage(customStorage).removeItem(key);
-  } catch {}
+  const cache = new SnapshotCache(options, customStorage);
+  cache.clear();
 }
 
 /**
- * Guards write operations (Approve Once, Cancel Trial, etc.) when offline.
+ * Guards write operations (`Approve Once`, `Cancel Trial`, etc.) when offline.
  */
 export function isWriteActionAllowed(connectionState: ConnectionState): boolean {
   return connectionState === 'live';
+}
+
+export function guardWriteAction(
+  connectionState: ConnectionState,
+  actionLabel: string = 'Write action'
+): { allowed: boolean; reason?: string } {
+  if (isWriteActionAllowed(connectionState)) {
+    return { allowed: true };
+  }
+  return {
+    allowed: false,
+    reason: `${actionLabel} is disabled while Rico Desktop is ${connectionState} (read-only snapshot mode).`,
+  };
 }

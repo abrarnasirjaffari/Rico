@@ -5,7 +5,7 @@ import { formatLastSynced } from './timeAgo';
 export interface OfflineSyncBannerProps {
   connectionState: ConnectionState;
   lastSyncedAt?: number;
-  onRetrySync?: () => Promise<void> | void;
+  onRetrySync?: () => Promise<unknown> | void;
   className?: string;
 }
 
@@ -13,7 +13,7 @@ export const OfflineSyncBanner: React.FC<OfflineSyncBannerProps> = ({
   connectionState,
   lastSyncedAt = 0,
   onRetrySync,
-  className = ''
+  className = '',
 }) => {
   const [retrying, setRetrying] = useState(false);
 
@@ -29,56 +29,64 @@ export const OfflineSyncBanner: React.FC<OfflineSyncBannerProps> = ({
 
   if (connectionState === 'live') {
     return (
-      <div className={`px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs flex items-center justify-between ${className}`}>
+      <div
+        className={`flex items-center justify-between rounded-xl border border-[#BBF7D0] bg-[#F0FDF4] px-3 py-1.5 text-xs text-[#15803D] ${className}`}
+      >
         <div className="flex items-center gap-1.5 font-medium">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span>Live Sync</span>
+          <span className="h-2 w-2 rounded-full bg-[#16A34A]" />
+          <span>Live</span>
         </div>
-        <span className="text-[11px] text-emerald-500/80">Updated {formatLastSynced(lastSyncedAt)}</span>
+        <span className="font-mono text-[11px] tabular-nums text-[#15803D]/80">
+          Synced {formatLastSynced(lastSyncedAt)}
+        </span>
       </div>
     );
   }
 
   if (connectionState === 'reconnecting') {
     return (
-      <div className={`px-2.5 py-1 rounded-md bg-sky-500/10 border border-sky-500/20 text-sky-400 text-xs flex items-center justify-between ${className}`}>
+      <div
+        className={`flex items-center justify-between rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-xs text-[#1D4ED8] ${className}`}
+      >
         <div className="flex items-center gap-1.5 font-medium">
-          <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-ping" />
-          <span>Reconnecting to server...</span>
+          <span className="h-2 w-2 animate-ping rounded-full bg-[#2563EB]" />
+          <span>Reconnecting…</span>
         </div>
-        <span className="text-[11px] text-sky-400/70">Syncing</span>
+        <span className="text-[11px] text-[#1D4ED8]/80">Syncing snapshot</span>
       </div>
     );
   }
 
-  // Offline state
+  // Offline read-only snapshot state
   return (
     <div
       role="alert"
-      className={`px-2.5 py-1.5 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center justify-between gap-2 ${className}`}
+      className={`flex items-center justify-between gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1.5 text-xs text-[#92400E] ${className}`}
     >
-      <div className="flex items-center gap-1.5 min-w-0">
-        <span className="text-amber-400 flex-shrink-0">⚠️</span>
-        <span className="truncate">
-          Offline <span className="text-amber-400/70">· last synced {formatLastSynced(lastSyncedAt)}</span>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="shrink-0" aria-hidden="true">
+          ⚠️
+        </span>
+        <span className="truncate font-medium">
+          Offline — last synced {formatLastSynced(lastSyncedAt)}
         </span>
       </div>
 
-      <div className="flex items-center gap-2 flex-shrink-0">
+      <div className="flex shrink-0 items-center gap-1.5">
         <span
-          title="Modifications (approvals and cancellations) are disabled while offline"
-          className="text-[10px] uppercase font-mono px-1 rounded bg-amber-500/20 text-amber-400"
+          title="Write actions (Approve Once, Cancel Trial) are disabled while offline"
+          className="rounded border border-[#FDE68A] bg-[#FEF3C7] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-[#B45309]"
         >
           Read-Only
         </span>
         {onRetrySync && (
           <button
             type="button"
-            onClick={handleRetry}
+            onClick={() => void handleRetry()}
             disabled={retrying}
-            className="px-2 py-0.5 text-[11px] font-medium rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/30 transition-colors disabled:opacity-50"
+            className="rounded-lg border border-[#F59E0B]/40 bg-white px-2 py-0.5 text-[11px] font-medium text-[#92400E] transition hover:bg-[#FEF3C7] disabled:opacity-50"
           >
-            {retrying ? 'Retrying...' : 'Retry'}
+            {retrying ? 'Retrying…' : 'Retry'}
           </button>
         )}
       </div>
