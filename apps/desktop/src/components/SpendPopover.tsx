@@ -121,7 +121,23 @@ function buildTrialExpiries(
   const items: TrialExpiryItem[] = [];
   const seenServices = new Set<string>();
 
+  const pausedMandateIds = new Set(
+    mandates.filter((m) => m.status === "PAUSED").map((m) => m.id)
+  );
+  const pausedServices = new Set(
+    mandates
+      .filter((m) => m.status === "PAUSED")
+      .map((m) => m.service.toLowerCase())
+  );
+
   for (const audit of audits) {
+    if (audit.matchedMandateId && pausedMandateIds.has(audit.matchedMandateId)) {
+      continue;
+    }
+    if (pausedServices.has(audit.service.toLowerCase())) {
+      continue;
+    }
+
     const isTrial =
       audit.contract.type === "FREE_TRIAL" ||
       audit.recommendedActions.some((a) => a.type === "CANCEL_TRIAL") ||
