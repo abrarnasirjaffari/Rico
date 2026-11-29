@@ -1,19 +1,36 @@
 import { SpendMetrics, TrayPillOptions, TrayStatusResult, SpendStatusState } from './types';
 
+const ISO_CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+  JPY: '¥',
+  CAD: 'CA$',
+  AUD: 'A$',
+};
+
+export function resolveCurrencySymbol(currency: string = '$'): string {
+  const trimmed = currency.trim();
+  if (!trimmed) return '$';
+  const upper = trimmed.toUpperCase();
+  return ISO_CURRENCY_SYMBOLS[upper] ?? trimmed;
+}
+
 /**
  * Formats a monetary number with appropriate currency symbol and decimals.
  */
 export function formatCurrency(amount: number, currency: string = '$'): string {
   const safeAmount = Number.isFinite(amount) ? Math.max(0, amount) : 0;
-  // If whole dollar, format as $142, else with 2 decimals e.g. $142.50
-  const isWhole = Math.round(safeAmount) === safeAmount;
-  const numStr = isWhole ? safeAmount.toFixed(0) : safeAmount.toFixed(2);
-  return `${currency}${numStr}`;
+  const symbol = resolveCurrencySymbol(currency);
+  const roundedCents = Math.round(safeAmount * 100) / 100;
+  const isWhole = Math.abs(roundedCents - Math.round(roundedCents)) < 1e-9;
+  const numStr = isWhole ? Math.round(roundedCents).toString() : roundedCents.toFixed(2);
+  return `${symbol}${numStr}`;
 }
 
 /**
  * Calculates current spend threshold state.
- * - 'hold_required': when anomalyHoldsCount > 0
+ * - 'hold_required': when anomalyHoldsCount > 0 (ANOMALY_HOLD priority)
  * - 'near_limit': when currentBurn >= thresholdPercent (default 80%) of budgetCeiling
  * - 'calm': otherwise
  */
@@ -36,29 +53,30 @@ export function calculateStatusState(
 }
 
 /**
- * Formats macOS menu-bar title or compact display pill.
+ * Formats macOS/Linux menu-bar title or compact display pill.
+ * In 'privacy' mode, masks dollar amounts as '••••' unless `revealed` is true.
  */
 export function formatTrayTitle(
   metrics: SpendMetrics,
   options: TrayPillOptions = {}
 ): string {
-  const { mode = 'full', thresholdPercent = 80, showStatusEmoji = true } = options;
+  const {
+    mode = 'full',
+    thresholdPercent = 80,
+    showStatusEmoji = true,
+    revealed = false,
+  } = options;
   const status = calculateStatusState(metrics, thresholdPercent);
   const currency = metrics.currency || '$';
 
   let text = '';
 
-  switch (mode) {
-    case 'privacy':
-      text = '••••';
-      break;
-    case 'compact':
-      text = formatCurrency(metrics.currentBurn, currency);
-      break;
-    case 'full':
-    default:
-      text = `${formatCurrency(metrics.currentBurn, currency)} / ${formatCurrency(metrics.budgetCeiling, currency)}`;
-      break;
+  if (mode === 'privacy' && !revealed) {
+    text = '••••';
+  } else if (mode === 'compact') {
+    text = formatCurrency(metrics.currentBurn, currency);
+  } else {
+    text = `${formatCurrency(metrics.currentBurn, currency)} / ${formatCurrency(metrics.budgetCeiling, currency)}`;
   }
 
   if (showStatusEmoji) {
@@ -86,22 +104,25 @@ export function formatTrayTooltip(
 
   const burn = formatCurrency(metrics.currentBurn, currency);
   const ceiling = formatCurrency(metrics.budgetCeiling, currency);
-  const percentage = metrics.budgetCeiling > 0
-    ? Math.min(999, Math.round((metrics.currentBurn / metrics.budgetCeiling) * 100))
-    : 0;
+  const percentage =
+    metrics.budgetCeiling > 0
+      ? Math.min(999, Math.round((metrics.currentBurn / metrics.budgetCeiling) * 100))
+      : 0;
 
-  const header = status === 'hold_required'
-    ? '⚠️ Rico Spend Monitor — Action Required'
-    : status === 'near_limit'
-      ? '⚡ Rico Spend Monitor — Near Limit'
-      : 'Rico Spend Monitor — Calm';
+  const header =
+    status === 'hold_required'
+      ? '⚠️ Rico Spend Monitor — Action Required'
+      : status === 'near_limit'
+        ? '⚡ Rico Spend Monitor — Near Limit'
+        : 'Rico Spend Monitor — Calm';
 
   const burnLine = `Monthly Burn: ${burn} / ${ceiling} (${percentage}%)`;
   const mandatesLine = `Active Mandates: ${metrics.activeMandatesCount} tracked`;
 
-  const holdsLine = metrics.anomalyHoldsCount > 0
-    ? `⚠️ Held Payments: ${metrics.anomalyHoldsCount} pending review`
-    : 'Held Payments: None (all safe)';
+  const holdsLine =
+    metrics.anomalyHoldsCount > 0
+      ? `⚠️ Held Payments: ${metrics.anomalyHoldsCount} pending review`
+      : 'Held Payments: None (all safe)';
 
   return `${header}\n${burnLine}\n${mandatesLine}\n${holdsLine}`;
 }
@@ -116,18 +137,20 @@ export function formatTrayStatus(
   const { thresholdPercent = 80 } = options;
   const status = calculateStatusState(metrics, thresholdPercent);
   const currency = metrics.currency || '$';
-  const burnPercentage = metrics.budgetCeiling > 0
-    ? Math.round((metrics.currentBurn / metrics.budgetCeiling) * 100)
-    : 0;
+  const burnPercentage =
+    metrics.budgetCeiling > 0
+      ? Math.round((metrics.currentBurn / metrics.budgetCeiling) * 100)
+      : 0;
 
   return {
     title: formatTrayTitle(metrics, options),
+    revealedTitle: formatTrayTitle(metrics, { ...options, revealed: true }),
     tooltip: formatTrayTooltip(metrics, options),
     status,
     burnFormatted: formatCurrency(metrics.currentBurn, currency),
     ceilingFormatted: formatCurrency(metrics.budgetCeiling, currency),
     burnPercentage,
     hasHolds: metrics.anomalyHoldsCount > 0,
-    hasNearLimit: status === 'near_limit'
+    hasNearLimit: status === 'near_limit',
   };
 }

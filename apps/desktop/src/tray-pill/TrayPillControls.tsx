@@ -1,6 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { DisplayMode, SpendMetrics } from './types';
 import { formatTrayStatus } from './formatTrayStatus';
+import {
+  loadTrayDisplayMode,
+  saveTrayDisplayMode,
+  updateSystemTray,
+} from './trayBridge';
 
 export interface TrayPillControlsProps {
   metrics: SpendMetrics;
@@ -11,85 +16,119 @@ export interface TrayPillControlsProps {
 
 export const TrayPillControls: React.FC<TrayPillControlsProps> = ({
   metrics,
-  initialMode = 'full',
+  initialMode,
   onModeChange,
-  className = ''
+  className = '',
 }) => {
-  const [mode, setMode] = useState<DisplayMode>(initialMode);
+  const [mode, setMode] = useState<DisplayMode>(() => initialMode ?? loadTrayDisplayMode());
+  const [hoverRevealed, setHoverRevealed] = useState(false);
+  const [pinnedReveal, setPinnedReveal] = useState(false);
+
+  const isRevealed = mode === 'privacy' && (hoverRevealed || pinnedReveal);
+
+  useEffect(() => {
+    void updateSystemTray(metrics, { mode });
+  }, [
+    metrics.currentBurn,
+    metrics.budgetCeiling,
+    metrics.currency,
+    metrics.activeMandatesCount,
+    metrics.anomalyHoldsCount,
+    mode,
+  ]);
 
   const handleSelect = (newMode: DisplayMode) => {
     setMode(newMode);
+    setPinnedReveal(false);
+    saveTrayDisplayMode(newMode);
     onModeChange?.(newMode);
   };
 
-  const status = formatTrayStatus(metrics, { mode });
+  const status = formatTrayStatus(metrics, { mode, revealed: isRevealed });
 
-  const getStatusColor = () => {
+  const getStatusBadgeClasses = () => {
     switch (status.status) {
       case 'hold_required':
-        return 'bg-amber-500/10 text-amber-400 border-amber-500/30';
+        return 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]';
       case 'near_limit':
-        return 'bg-orange-500/10 text-orange-400 border-orange-500/30';
+        return 'border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C]';
       case 'calm':
       default:
-        return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30';
+        return 'border-[#BBF7D0] bg-[#DCFCE7]/70 text-[#15803D]';
     }
   };
 
   return (
-    <div className={`p-3 rounded-lg bg-zinc-900/60 border border-zinc-800 text-sm ${className}`}>
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-medium text-zinc-400 uppercase tracking-wider">
+    <section
+      className={`rounded-2xl border border-[#DCE7F3] bg-white p-3.5 text-sm shadow-sm ${className}`}
+    >
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#52637A]">
           Tray Pill Display
         </span>
-        <div
+        <button
+          type="button"
           title={status.tooltip}
-          className={`px-2 py-0.5 rounded text-xs font-mono font-medium border flex items-center gap-1 ${getStatusColor()}`}
+          aria-label={
+            mode === 'privacy'
+              ? isRevealed
+                ? `Spend revealed: ${status.title}. Click to mask again.`
+                : 'Spend masked in Privacy Mode. Hover or click to reveal.'
+              : `Tray status: ${status.title}`
+          }
+          onMouseEnter={() => setHoverRevealed(true)}
+          onMouseLeave={() => setHoverRevealed(false)}
+          onClick={() => {
+            if (mode === 'privacy') {
+              setPinnedReveal((prev) => !prev);
+            }
+          }}
+          className={`flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums transition ${getStatusBadgeClasses()} ${
+            mode === 'privacy' ? 'cursor-pointer' : 'cursor-default'
+          }`}
         >
           {status.title}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-3 gap-1.5 p-1 bg-zinc-950/80 rounded-md border border-zinc-800/80">
-        <button
-          type="button"
-          onClick={() => handleSelect('full')}
-          className={`py-1 px-2 text-xs font-medium rounded transition-colors ${
-            mode === 'full'
-              ? 'bg-zinc-700 text-white shadow-sm'
-              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50'
-          }`}
-        >
-          Full
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSelect('compact')}
-          className={`py-1 px-2 text-xs font-medium rounded transition-colors ${
-            mode === 'compact'
-              ? 'bg-zinc-700 text-white shadow-sm'
-              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50'
-          }`}
-        >
-          Compact
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSelect('privacy')}
-          className={`py-1 px-2 text-xs font-medium rounded transition-colors ${
-            mode === 'privacy'
-              ? 'bg-zinc-700 text-white shadow-sm'
-              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50'
-          }`}
-        >
-          Privacy
         </button>
       </div>
 
-      <div className="mt-2 text-[11px] text-zinc-500 flex items-center justify-between">
-        <span>Hover tray for itemized breakdown</span>
-        <span>{status.burnPercentage}% of budget</span>
+      <div
+        role="radiogroup"
+        aria-label="Menu-bar and system-tray display mode"
+        className="grid grid-cols-3 gap-1 rounded-xl border border-[#E2ECF6] bg-[#F1F5F9] p-1"
+      >
+        {(['full', 'compact', 'privacy'] as const).map((option) => {
+          const active = mode === option;
+          const label =
+            option === 'full' ? 'Full' : option === 'compact' ? 'Compact' : 'Privacy';
+          return (
+            <button
+              key={option}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => handleSelect(option)}
+              className={`rounded-lg px-2 py-1 text-xs font-medium transition ${
+                active
+                  ? 'bg-white text-[#0F172A] shadow-sm'
+                  : 'text-[#52637A] hover:bg-white/60 hover:text-[#0F172A]'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
       </div>
-    </div>
+
+      <div className="mt-2 flex items-center justify-between text-[10px] text-[#64748B]">
+        <span>
+          {mode === 'privacy'
+            ? 'Amounts hidden — hover or click pill to peek'
+            : 'Hover system tray icon for burn breakdown'}
+        </span>
+        <span className="font-mono tabular-nums">
+          {mode === 'privacy' && !isRevealed ? '••% cap' : `${status.burnPercentage}% of cap`}
+        </span>
+      </div>
+    </section>
   );
 };
