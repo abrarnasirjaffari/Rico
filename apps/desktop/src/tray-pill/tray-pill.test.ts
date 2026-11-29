@@ -174,16 +174,22 @@ async function runTests(): Promise<void> {
     saveTrayDisplayMode('privacy');
     assert.strictEqual(loadTrayDisplayMode(), 'privacy');
 
-    let capturedTrayId = '';
-    let capturedTitle: string | null = null;
-    let capturedTooltip: string | null = null;
+    const captured: {
+      trayId: string;
+      title: string | null;
+      tooltip: string | null;
+    } = {
+      trayId: '',
+      title: null,
+      tooltip: null,
+    };
 
     const fakeTrayHandle: NativeTrayHandle = {
       async setTitle(title) {
-        capturedTitle = title;
+        captured.title = title;
       },
       async setTooltip(tooltip) {
-        capturedTooltip = tooltip;
+        captured.tooltip = tooltip;
       },
     };
 
@@ -197,15 +203,18 @@ async function runTests(): Promise<void> {
     const result = await updateSystemTray(metrics, {
       mode: 'compact',
       resolveTray: async (id) => {
-        capturedTrayId = id;
+        captured.trayId = id;
         return fakeTrayHandle;
       },
     });
 
-    assert.strictEqual(capturedTrayId, 'rico-tray');
+    assert.strictEqual(captured.trayId, 'rico-tray');
     assert.strictEqual(result.title, '⚠️ $80');
-    assert.strictEqual(capturedTitle, '⚠️ $80');
-    assert.ok(capturedTooltip?.includes('⚠️ Held Payments: 1 pending review'));
+    assert.strictEqual(captured.title, '⚠️ $80');
+    assert.ok(
+      typeof captured.tooltip === 'string' &&
+        captured.tooltip.includes('⚠️ Held Payments: 1 pending review')
+    );
     assert.strictEqual(getLastTrayStatus()?.title, '⚠️ $80');
     console.log('  ✓ updateSystemTray invokes Tauri v2 TrayIcon.setTitle & setTooltip cleanly');
   }
