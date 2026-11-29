@@ -126,8 +126,10 @@ export async function ricoFetch(
   path: string,
   init: RequestInit = {}
 ): Promise<Response> {
-  const base = normalizeServerUrl(serverUrl);
-  const url = `${base}${path.startsWith("/") ? path : `/${path}`}`;
+  const normPath = path.startsWith("/") ? path : `/${path}`;
+  const url = isTauriRuntime()
+    ? `${normalizeServerUrl(serverUrl)}${normPath}`
+    : normPath;
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
