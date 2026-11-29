@@ -1,14 +1,24 @@
 import React, { useState } from 'react';
-import { ExportTransaction, MonthlyExportSummary } from './types';
-import { generateTransactionsCsv } from './csvGenerator';
+import {
+  ExportReceipt,
+  ExportTransaction,
+  MonthlyExportSummary,
+} from './types';
+import {
+  generateTransactionsCsv,
+  mergeTransactionsAndReceipts,
+  normalizeExportDate,
+} from './csvGenerator';
 import { generateMonthlyStatementHtml } from './statementGenerator';
 import { downloadBlob, openPrintableStatement } from './downloadHelper';
 
 export interface MonthlyExportMenuProps {
   transactions: ExportTransaction[];
+  receipts?: ExportReceipt[];
   availableMonths?: string[];
   currentMonth?: string;
   organizationName?: string;
+  savingsReclaimed?: number;
   currency?: string;
   className?: string;
 }
@@ -16,9 +26,22 @@ export interface MonthlyExportMenuProps {
 function formatMonthLabel(m: string, current: string): string {
   if (/^\d{4}-\d{2}$/.test(m)) {
     const [year, month] = m.split('-');
-    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const monthNames = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
     const idx = parseInt(month, 10) - 1;
-    const name = (idx >= 0 && idx < 12) ? `${monthNames[idx]} ${year}` : m;
+    const name = idx >= 0 && idx < 12 ? `${monthNames[idx]} ${year}` : m;
     return m === current ? `${name} (Current)` : name;
   }
   return m;
@@ -26,25 +49,30 @@ function formatMonthLabel(m: string, current: string): string {
 
 export const MonthlyExportMenu: React.FC<MonthlyExportMenuProps> = ({
   transactions,
+  receipts = [],
   availableMonths,
   currentMonth,
   organizationName = 'Personal Workspace',
+  savingsReclaimed = 0,
   currency = '$',
-  className = ''
+  className = '',
 }) => {
-  // Default to provided month or current YYYY-MM
-  const defaultMonth = currentMonth || new Date().toISOString().substring(0, 7);
+  const defaultMonth =
+    currentMonth || new Date().toISOString().substring(0, 7);
   const [selectedMonth, setSelectedMonth] = useState<string>(defaultMonth);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
-  // Derive unique months from transactions (formatted as YYYY-MM)
-  const rawMonths = availableMonths || Array.from(
-    new Set(
-      transactions
-        .map(tx => tx.date ? tx.date.substring(0, 7) : '')
-        .filter(d => /^\d{4}-\d{2}$/.test(d))
-    )
-  );
+  const combined = mergeTransactionsAndReceipts(transactions, receipts);
+
+  const rawMonths =
+    availableMonths ||
+    Array.from(
+      new Set(
+        combined
+          .map((tx) => normalizeExportDate(tx.date).substring(0, 7))
+          .filter((d) => /^\d{4}-\d{2}$/.test(d))
+      )
+    );
 
   const months = [...rawMonths];
   if (!months.includes(defaultMonth)) {
@@ -53,28 +81,36 @@ export const MonthlyExportMenu: React.FC<MonthlyExportMenuProps> = ({
   months.sort().reverse();
 
   const computeSummary = (m: string): MonthlyExportSummary => {
-    const monthTxs = transactions.filter(tx => tx.date && tx.date.startsWith(m));
-    const settled = monthTxs.filter(tx => tx.status === 'SETTLED');
+    const monthTxs = combined.filter(
+      (tx) => tx.date && tx.date.startsWith(m)
+    );
+    const settled = monthTxs.filter((tx) => tx.status === 'SETTLED');
     const totalSpend = settled.reduce((acc, tx) => acc + tx.amount, 0);
     const taxDeductibleTotal = settled
-      .filter(tx => tx.isTaxDeductible)
+      .filter((tx) => tx.isTaxDeductible)
       .reduce((acc, tx) => acc + tx.amount, 0);
-    const blockedChargesCount = monthTxs.filter(tx => tx.status === 'BLOCKED_ANOMALY').length;
+    const blockedChargesCount = monthTxs.filter(
+      (tx) => tx.status === 'BLOCKED_ANOMALY'
+    ).length;
 
     return {
       month: m,
       totalSpend,
       taxDeductibleTotal,
-      savingsReclaimed: 0,
+      savingsReclaimed,
       blockedChargesCount,
       currency,
       organizationName,
-      generatedAt: new Date().toISOString().split('T')[0]
+      generatedAt: new Date().toISOString().split('T')[0],
     };
   };
 
   const handleExportCsv = () => {
-    const csvContent = generateTransactionsCsv(transactions, selectedMonth);
+    const csvContent = generateTransactionsCsv(
+      transactions,
+      receipts,
+      selectedMonth
+    );
     const filename = `rico-expenses-${selectedMonth}.csv`;
     downloadBlob(csvContent, filename, 'text/csv;charset=utf-8;');
     setDownloadNotice(`Downloaded ${filename}`);
@@ -83,7 +119,11 @@ export const MonthlyExportMenu: React.FC<MonthlyExportMenuProps> = ({
 
   const handlePrintStatement = () => {
     const summary = computeSummary(selectedMonth);
-    const htmlContent = generateMonthlyStatementHtml(summary, transactions);
+    const htmlContent = generateMonthlyStatementHtml(
+      summary,
+      transactions,
+      receipts
+    );
     const opened = openPrintableStatement(htmlContent, selectedMonth);
     if (opened) {
       setDownloadNotice(`Opened printable statement (${selectedMonth})`);
@@ -94,18 +134,20 @@ export const MonthlyExportMenu: React.FC<MonthlyExportMenuProps> = ({
   };
 
   return (
-    <div className={`p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 text-sm space-y-3 ${className}`}>
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-base">📊</span>
-          <span className="font-semibold text-zinc-200">Accountant Export</span>
-        </div>
+    <section
+      className={`space-y-2.5 rounded-2xl border border-[#DCE7F3] bg-white p-3.5 text-sm shadow-sm ${className}`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#52637A]">
+          Accountant Export
+        </span>
         <select
+          aria-label="Billing month for accountant export"
           value={selectedMonth}
           onChange={(e) => setSelectedMonth(e.target.value)}
-          className="bg-zinc-950 border border-zinc-700/80 rounded-md px-2 py-1 text-xs text-zinc-200 font-mono focus:outline-none focus:border-sky-500"
+          className="rounded-lg border border-[#DCE7F3] bg-[#F8FAFC] px-2 py-1 font-mono text-xs font-medium text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
         >
-          {months.map(m => (
+          {months.map((m) => (
             <option key={m} value={m}>
               {formatMonthLabel(m, defaultMonth)}
             </option>
@@ -113,29 +155,29 @@ export const MonthlyExportMenu: React.FC<MonthlyExportMenuProps> = ({
         </select>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 pt-1">
+      <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
           onClick={handleExportCsv}
-          className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-medium border border-zinc-700 transition-colors"
+          className="flex items-center justify-center gap-1.5 rounded-lg border border-[#DCE7F3] bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#0F172A] transition hover:border-[#93C5FD] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
         >
-          <span>📥</span> Download CSV
+          <span aria-hidden="true">📥</span> Download CSV
         </button>
 
         <button
           type="button"
           onClick={handlePrintStatement}
-          className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 text-xs font-medium border border-sky-500/30 transition-colors"
+          className="flex items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#1D4ED8]"
         >
-          <span>🖨️</span> Print / PDF
+          <span aria-hidden="true">🖨️</span> Print / PDF
         </button>
       </div>
 
       {downloadNotice && (
-        <div className="text-[11px] text-emerald-400 font-mono text-center pt-0.5 animate-fade-in">
+        <div className="rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-1 text-center font-mono text-[11px] text-[#15803D]">
           ✓ {downloadNotice}
         </div>
       )}
-    </div>
+    </section>
   );
 };

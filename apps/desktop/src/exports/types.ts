@@ -5,7 +5,7 @@
 
 export interface ExportTransaction {
   id: string;
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD (or parseable date string)
   vendor: string;
   category: string;
   amount: number;
@@ -13,6 +13,20 @@ export interface ExportTransaction {
   isTaxDeductible: boolean;
   status: 'SETTLED' | 'BLOCKED_ANOMALY' | 'REFUNDED';
   receiptUrl?: string;
+  receiptId?: string;
+  notes?: string;
+}
+
+export interface ExportReceipt {
+  id: string;
+  date: string; // YYYY-MM-DD (or parseable date string)
+  vendor: string;
+  category: string;
+  amount: number;
+  currency: string;
+  isTaxDeductible?: boolean;
+  receiptNumber?: string;
+  matchedTransactionId?: string;
   notes?: string;
 }
 
