@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "paypal": {
+      "url": "https://mcp.sandbox.paypal.com/sse",
+      "disabled": false,
+      "autoApprove": []
+    }
+  }
+}
