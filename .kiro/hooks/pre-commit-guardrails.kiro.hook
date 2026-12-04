@@ -1,0 +1,17 @@
+{
+  "enabled": true,
+  "name": "Rico Static Guardrails & Typecheck",
+  "description": "Runs Rico static architectural guardrails and TypeScript typechecking after TypeScript edits to catch SQLite-only calls, @ts-ignore directives, or Sentinel payment leaks.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "src/**/*.ts",
+      "src/**/*.tsx"
+    ]
+  },
+  "then": {
+    "type": "runCommand",
+    "command": "npm run check:guardrails && npm run typecheck"
+  }
+}
